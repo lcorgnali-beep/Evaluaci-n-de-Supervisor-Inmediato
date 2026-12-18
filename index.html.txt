@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Evaluación Ascendente</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 780px; margin: 24px auto; padding: 0 16px; background: #f6f7f9; color: #1f2937; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 20px; margin-bottom: 16px; }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .meta { color: #4b5563; font-size: 14px; margin-bottom: 12px; }
+    .item { padding: 12px 0; border-bottom: 1px solid #eef0f3; }
+    .item:last-child { border-bottom: none; }
+    .scale { display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+    .scale label { font-size: 13px; cursor: pointer; }
+    textarea, select { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    button { background: #1d4ed8; color: #fff; border: none; padding: 12px 20px; border-radius: 8px; font-size: 15px; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .msg { padding: 12px; border-radius: 8px; margin-top: 12px; }
+    .err { background: #fee2e2; color: #991b1b; }
+    .ok { background: #dcfce7; color: #166534; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Evaluación Ascendente</h1>
+    <div class="meta" id="info-token">Validando token...</div>
+    <div id="estado-msg"></div>
+  </div>
+
+  <form id="form-eval" style="display:none;">
+    <div class="card" id="preguntas-container"></div>
+
+    <div class="card">
+      <label for="recomendacion"><strong>Recomendación general (1 a 10)</strong></label>
+      <select id="recomendacion" required>
+        <option value="">Seleccioná...</option>
+        <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+        <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+        <option value="7">7</option><option value="8">8</option><option value="9">9</option>
+        <option value="10">10</option>
+      </select>
+    </div>
+
+    <div class="card">
+      <label for="mantener"><strong>¿Qué debería mantenerse?</strong></label>
+      <textarea id="mantener" rows="3"></textarea>
+      <br /><br />
+      <label for="mejorar"><strong>¿Qué debería mejorar?</strong></label>
+      <textarea id="mejorar" rows="3"></textarea>
+    </div>
+
+    <button type="submit" id="btn-enviar">Enviar evaluación</button>
+    <div id="envio-msg"></div>
+  </form>
+
+  <script>
+    const API_URL = "https://script.google.com/macros/s/AKfycbzopot52e2pQJQOgi2Y4J_6GoDeaRTeaxg9j8RZKIkSiK1MALeGQm51klc_ejY8Iiji8Q/exec";
+    const TOTAL_ITEMS = 27;
+
+    const params = new URLSearchParams(window.location.search);
+    const token = (params.get("token") || "").trim().toUpperCase();
+
+    const infoEl = document.getElementById("info-token");
+    const estadoEl = document.getElementById("estado-msg");
+    const formEl = document.getElementById("form-eval");
+    const contEl = document.getElementById("preguntas-container");
+
+    function mostrarError(el, texto) {
+      el.innerHTML = `<div class="msg err">${texto}</div>`;
+    }
+
+    function renderPreguntas() {
+      let html = "";
+      for (let i = 1; i <= TOTAL_ITEMS; i++) {
+        html += `
+          <div class="item">
+            <div><strong>Ítem ${i}</strong></div>
+            <div class="scale">
+              ${[1,2,3,4,5].map(v => `
+                <label><input type="radio" name="item_${i}" value="${v}" required /> ${v}</label>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      }
+      contEl.innerHTML = html;
+    }
+
+    async function validarToken() {
+      if (!token) {
+        infoEl.textContent = "Falta el token en el enlace.";
+        mostrarError(estadoEl, "Abrí el formulario con ?token=TU-TOKEN al final.");
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_URL}?token=${encodeURIComponent(token)}`);
+        const data = await res.json();
+
+        if (!data.ok) {
+          infoEl.textContent = `Token: ${token}`;
+          mostrarError(estadoEl, `No se puede acceder. Motivo: ${data.motivo || "ERROR"}`);
+          return;
+        }
+
+        infoEl.textContent = `Token validado: ${data.token} | Supervisor asignado: ${data.supervisor || "-"}`;
+        renderPreguntas();
+        formEl.style.display = "block";
+      } catch (err) {
+        infoEl.textContent = "Error de conexión";
+        mostrarError(estadoEl, "No se pudo validar el token con el servidor.");
+      }
+    }
+
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn-enviar");
+      const envioMsg = document.getElementById("envio-msg");
+      btn.disabled = true;
+      envioMsg.innerHTML = "";
+
+      const items = [];
+      for (let i = 1; i <= TOTAL_ITEMS; i++) {
+        const sel = formEl.querySelector(`input[name="item_${i}"]:checked`);
+        items.push(sel ? Number(sel.value) : null);
+      }
+
+      const payload = {
+        token,
+        items,
+        recomendacion: Number(document.getElementById("recomendacion").value),
+        mantener: document.getElementById("mantener").value,
+        mejorar: document.getElementById("mejorar").value
+      };
+
+      try {
+        // text/plain evita preflight CORS en Apps Script y permite leer JSON en la mayoría de los casos
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+
+        if (data.ok) {
+          formEl.style.display = "none";
+          estadoEl.innerHTML = `<div class="msg ok">Evaluación enviada correctamente. Gracias.</div>`;
+        } else {
+          mostrarError(envioMsg, `No se pudo guardar: ${data.motivo || "ERROR"}`);
+          btn.disabled = false;
+        }
+      } catch (err) {
+        mostrarError(envioMsg, "Error al enviar la evaluación. Revisá la consola o la implementación del script.");
+        btn.disabled = false;
+      }
+    });
+
+    validarToken();
+  </script>
+</body>
+</html>
